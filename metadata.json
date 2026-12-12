@@ -1,0 +1,6 @@
+{
+  "name": "KayaBoard — Goban Teaching Studio",
+  "description": "Interactive Go (Goban) teaching board supporting 9x9, 13x13, and 19x19 boards, stone editing, board markers, freehand drawing & laser pointer, branching variation trees, folder organization, and SGF drag-and-drop import/export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
