@@ -102,7 +102,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onOpenNewGameModal(folders[0]?.id ?? 'folder_opening')}
+            onClick={() => onOpenNewGameModal(folders[0]?.id ?? '')}
             className="p-1.5 rounded-md text-[#57554E] hover:text-[#1C1B18] hover:bg-[#F0EEE8] transition-colors cursor-pointer"
             title="New Board"
             aria-label="New Board"

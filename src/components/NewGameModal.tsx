@@ -135,15 +135,19 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({
               Folder
             </label>
             <select
-              value={folderId}
+              value={folders.some((f) => f.id === folderId) ? folderId : ''}
               onChange={(e) => setFolderId(e.target.value)}
               className="w-full px-3 py-2 text-sm bg-[#F9F8F5] border border-[#E4E2DC] rounded-lg focus:outline-none focus:border-[#1E40AF]"
             >
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
+              {folders.length === 0 ? (
+                <option value="">Folder 1 (created automatically)</option>
+              ) : (
+                folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 

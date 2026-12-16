@@ -1,14 +1,12 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
-  Check,
   ChevronLeft,
   ChevronRight,
   Circle,
   Eraser,
   FastForward,
-  Pencil,
   PenTool,
   Pointer,
   Redo2,
@@ -98,16 +96,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onUpdateGameMeta,
   panelRef,
 }) => {
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(game.name);
-
-  const commitTitle = () => {
-    if (titleDraft.trim()) {
-      onUpdateGameMeta({ name: titleDraft.trim() });
-    }
-    setEditingTitle(false);
-  };
-
   const btnBase =
     'flex items-center gap-1.5 w-full px-2 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1E40AF]';
 
@@ -125,48 +113,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     >
       {/* Board & Player Details */}
       <div className="p-3 border-b border-[#ECEAE4] flex flex-col gap-2">
-        {editingTitle ? (
-          <div className="flex items-center gap-1.5">
-            <input
-              type="text"
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitTitle();
-                if (e.key === 'Escape') setEditingTitle(false);
-              }}
-              autoFocus
-              className="flex-1 min-w-0 px-2 py-1 text-xs font-semibold bg-[#F9F8F5] border border-[#1E40AF] rounded-md focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={commitTitle}
-              className="p-1 rounded-md bg-[#1E40AF] text-white cursor-pointer"
-              aria-label="Save game name"
-            >
-              <Check className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-1">
-            <h2 className="text-xs font-semibold text-[#1C1B18] truncate" title={game.name}>
-              {game.name}
-            </h2>
-            <button
-              type="button"
-              onClick={() => {
-                setTitleDraft(game.name);
-                setEditingTitle(true);
-              }}
-              className="p-1 rounded text-[#767268] hover:text-[#1C1B18] hover:bg-[#F0EEE8] shrink-0 cursor-pointer"
-              title="Edit Board Name"
-              aria-label="Edit Board Name"
-            >
-              <Pencil className="w-3 h-3" />
-            </button>
-          </div>
-        )}
-
         {/* Players, Rank & Captures */}
         <div className="grid grid-cols-2 gap-1.5 text-[11px]">
           <div className="bg-[#FAF9F6] border border-[#ECEAE4] rounded-md px-2 py-1.5 flex flex-col gap-1">

@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Grid3X3,
-  Volume2,
-  VolumeX,
+  Check,
   Eraser,
+  Pencil,
   RotateCcw,
   Upload,
   PenOff,
@@ -39,7 +38,7 @@ import {
   serializeFolderArchive,
   STUDIO_ARCHIVE_EXTENSION,
 } from './lib/folderArchive';
-import { createBlankGame, createInitialLibrary } from './lib/defaultLibrary';
+import { createBlankGame, createInitialLibrary, getNextNumberedName } from './lib/defaultLibrary';
 import {
   cloneNodes,
   countSubtreeNodes,
@@ -66,6 +65,19 @@ import {
 } from './components/VariationModals';
 
 const STORAGE_KEY = 'kayaboard_studio_v1';
+const SAMPLES_CLEARED_KEY = 'goban_studio_samples_cleared_v1';
+
+const SAMPLE_FOLDER_IDS = new Set([
+  'folder_opening',
+  'folder_tsumego',
+  'folder_13x13',
+]);
+
+const SAMPLE_GAME_NAMES = new Set([
+  '3-4 Point Low Approach Joseki',
+  'Corner L-Group Life & Death',
+  '13x13 Opening & Territory Balance',
+]);
 
 interface StoredState {
   folders: FolderRecord[];
@@ -85,37 +97,40 @@ function loadInitialState(): StoredState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StoredState;
-      if (
-        Array.isArray(parsed.folders) &&
-        parsed.folders.length > 0 &&
-        Array.isArray(parsed.games) &&
-        parsed.games.length > 0
-      ) {
-        const normalizedGames = parsed.games.map((g) =>
-          g.name === '3-4 Point Low Approach Joseki' &&
-          g.blackPlayer === 'Teacher' &&
-          g.whitePlayer === 'Student'
-            ? { ...g, blackPlayer: 'Black', whitePlayer: 'White' }
-            : g
-        );
-        const activeId = normalizedGames.some((g) => g.id === parsed.activeGameId)
+      if (Array.isArray(parsed.folders) && Array.isArray(parsed.games)) {
+        let folders = parsed.folders;
+        let games = parsed.games;
+
+        if (!localStorage.getItem(SAMPLES_CLEARED_KEY)) {
+          games = games.filter(
+            (g) => !(SAMPLE_FOLDER_IDS.has(g.folderId) && SAMPLE_GAME_NAMES.has(g.name))
+          );
+          const foldersWithGames = new Set(games.map((g) => g.folderId));
+          folders = folders.filter(
+            (f) => !SAMPLE_FOLDER_IDS.has(f.id) || foldersWithGames.has(f.id)
+          );
+          localStorage.setItem(SAMPLES_CLEARED_KEY, '1');
+        }
+
+        const activeId = games.some((g) => g.id === parsed.activeGameId)
           ? parsed.activeGameId
-          : normalizedGames[0].id;
+          : games[0]?.id ?? '';
         return {
-          folders: parsed.folders,
-          games: normalizedGames,
+          folders,
+          games,
           activeGameId: activeId,
         };
       }
     }
+    localStorage.setItem(SAMPLES_CLEARED_KEY, '1');
   } catch {
-    // Fallback to default library
+    // Fallback to empty library
   }
   const init = createInitialLibrary();
   return {
     folders: init.folders,
     games: init.games,
-    activeGameId: init.games[0].id,
+    activeGameId: init.games[0]?.id ?? '',
   };
 }
 
@@ -135,11 +150,15 @@ export default function App() {
 
   const [folders, setFolders] = useState<FolderRecord[]>(initial.folders);
   const [games, setGames] = useState<GameRecord[]>(initial.games);
+  const [scratchGame, setScratchGame] = useState<GameRecord>(() =>
+    createBlankGame({ folderId: '', name: 'Game 1', size: 19 })
+  );
   const [activeGameId, setActiveGameId] = useState<string>(initial.activeGameId);
   const [currentNodeId, setCurrentNodeId] = useState<string>(
     () =>
       initial.games.find((g) => g.id === initial.activeGameId)?.rootId ??
-      initial.games[0].rootId
+      initial.games[0]?.rootId ??
+      scratchGame.rootId
   );
 
   const [activeTool, setActiveTool] = useState<ToolMode>('auto-black');
@@ -172,6 +191,8 @@ export default function App() {
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newGameModalFolderId, setNewGameModalFolderId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState<boolean>(false);
+  const [titleDraft, setTitleDraft] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const libraryRef = useRef<HTMLDivElement | null>(null);
@@ -200,9 +221,11 @@ export default function App() {
   }, [notice]);
 
   const activeGame = useMemo(
-    () => games.find((g) => g.id === activeGameId) ?? games[0],
-    [games, activeGameId]
+    () => games.find((g) => g.id === activeGameId) ?? games[0] ?? scratchGame,
+    [games, activeGameId, scratchGame]
   );
+
+  const isUsingScratch = !games.some((g) => g.id === activeGame.id);
 
   const safeNodeId = useMemo(() => {
     if (activeGame.nodes[currentNodeId]) return currentNodeId;
@@ -249,14 +272,31 @@ export default function App() {
 
   const updateActiveGame = useCallback(
     (updater: (prev: GameRecord) => GameRecord) => {
+      if (isUsingScratch) {
+        setScratchGame((prev) => ({ ...updater(prev), updatedAt: Date.now() }));
+        return;
+      }
       setGames((prevGames) =>
         prevGames.map((g) =>
           g.id === activeGame.id ? { ...updater(g), updatedAt: Date.now() } : g
         )
       );
     },
-    [activeGame.id]
+    [activeGame.id, isUsingScratch]
   );
+
+  useEffect(() => {
+    setEditingTitle(false);
+    setTitleDraft(activeGame.name);
+  }, [activeGame.id, activeGame.name]);
+
+  const commitGameTitle = useCallback(() => {
+    const trimmed = titleDraft.trim();
+    if (trimmed && trimmed !== activeGame.name) {
+      updateActiveGame((g) => ({ ...g, name: trimmed }));
+    }
+    setEditingTitle(false);
+  }, [activeGame.name, titleDraft, updateActiveGame]);
 
   const selectNode = useCallback((nodeId: string) => {
     setPendingBranchIntent(null);
@@ -288,16 +328,20 @@ export default function App() {
         };
       });
 
-      setGames((prevGames) =>
-        prevGames.map((g) =>
-          g.id === activeGame.id ? { ...result.game, updatedAt: Date.now() } : g
-        )
-      );
+      if (isUsingScratch) {
+        setScratchGame({ ...result.game, updatedAt: Date.now() });
+      } else {
+        setGames((prevGames) =>
+          prevGames.map((g) =>
+            g.id === activeGame.id ? { ...result.game, updatedAt: Date.now() } : g
+          )
+        );
+      }
       if (result.nextNodeId) {
         setCurrentNodeId(result.nextNodeId);
       }
     },
-    [activeGame, safeNodeId]
+    [activeGame, isUsingScratch, safeNodeId]
   );
 
   const activeHistory = historyByGame[activeGame.id] ?? { undo: [], redo: [] };
@@ -325,22 +369,31 @@ export default function App() {
       };
     });
 
-    setGames((prevGames) =>
-      prevGames.map((g) =>
-        g.id === activeGame.id
-          ? {
-              ...g,
-              rootId: prevSnap.rootId,
-              nodes: cloneNodes(prevSnap.nodes),
-              updatedAt: Date.now(),
-            }
-          : g
-      )
-    );
+    if (isUsingScratch) {
+      setScratchGame((prev) => ({
+        ...prev,
+        rootId: prevSnap.rootId,
+        nodes: cloneNodes(prevSnap.nodes),
+        updatedAt: Date.now(),
+      }));
+    } else {
+      setGames((prevGames) =>
+        prevGames.map((g) =>
+          g.id === activeGame.id
+            ? {
+                ...g,
+                rootId: prevSnap.rootId,
+                nodes: cloneNodes(prevSnap.nodes),
+                updatedAt: Date.now(),
+              }
+            : g
+        )
+      );
+    }
     setPendingBranchIntent(null);
     setCurrentNodeId(prevSnap.currentNodeId);
     showNotice(`Undid ${prevSnap.label}`);
-  }, [activeGame.id, activeGame.nodes, activeGame.rootId, historyByGame, safeNodeId, showNotice]);
+  }, [activeGame.id, activeGame.nodes, activeGame.rootId, historyByGame, isUsingScratch, safeNodeId, showNotice]);
 
   const handleRedoTree = useCallback(() => {
     const entry = historyByGame[activeGame.id];
@@ -365,22 +418,31 @@ export default function App() {
       };
     });
 
-    setGames((prevGames) =>
-      prevGames.map((g) =>
-        g.id === activeGame.id
-          ? {
-              ...g,
-              rootId: nextSnap.rootId,
-              nodes: cloneNodes(nextSnap.nodes),
-              updatedAt: Date.now(),
-            }
-          : g
-      )
-    );
+    if (isUsingScratch) {
+      setScratchGame((prev) => ({
+        ...prev,
+        rootId: nextSnap.rootId,
+        nodes: cloneNodes(nextSnap.nodes),
+        updatedAt: Date.now(),
+      }));
+    } else {
+      setGames((prevGames) =>
+        prevGames.map((g) =>
+          g.id === activeGame.id
+            ? {
+                ...g,
+                rootId: nextSnap.rootId,
+                nodes: cloneNodes(nextSnap.nodes),
+                updatedAt: Date.now(),
+              }
+            : g
+        )
+      );
+    }
     setPendingBranchIntent(null);
     setCurrentNodeId(nextSnap.currentNodeId);
     showNotice(`Redid ${nextSnap.label}`);
-  }, [activeGame.id, activeGame.nodes, activeGame.rootId, historyByGame, safeNodeId, showNotice]);
+  }, [activeGame.id, activeGame.nodes, activeGame.rootId, historyByGame, isUsingScratch, safeNodeId, showNotice]);
 
   // Switch active game
   const handleSelectGame = useCallback(
@@ -1331,9 +1393,20 @@ export default function App() {
   };
 
   const handleDeleteFolder = (folderId: string) => {
-    if (folders.length <= 1) return;
-    const fallbackId = folders.find((f) => f.id !== folderId)!.id;
-    setGames((prev) => prev.map((g) => (g.folderId === folderId ? { ...g, folderId: fallbackId } : g)));
+    const otherFolder = folders.find((f) => f.id !== folderId);
+    if (!otherFolder) {
+      const remainingGames = games.filter((g) => g.folderId !== folderId);
+      setFolders([]);
+      setGames(remainingGames);
+      if (!remainingGames.some((g) => g.id === activeGameId)) {
+        setActiveGameId(remainingGames[0]?.id ?? '');
+        setCurrentNodeId(remainingGames[0]?.rootId ?? scratchGame.rootId);
+      }
+      return;
+    }
+    setGames((prev) =>
+      prev.map((g) => (g.folderId === folderId ? { ...g, folderId: otherFolder.id } : g))
+    );
     setFolders((prev) => prev.filter((f) => f.id !== folderId));
   };
 
@@ -1347,11 +1420,29 @@ export default function App() {
     whiteRank?: string;
     komi: number;
   }) => {
-    const game = createBlankGame(data);
+    let targetFolderId = data.folderId;
+    const hasTargetFolder = folders.some((f) => f.id === targetFolderId);
+    if (!hasTargetFolder) {
+      if (folders.length > 0) {
+        targetFolderId = folders[0].id;
+      } else {
+        targetFolderId = createId('folder');
+        const autoFolder: FolderRecord = {
+          id: targetFolderId,
+          name: getNextNumberedName('Folder', []),
+          createdAt: Date.now(),
+          isExpanded: true,
+        };
+        setFolders([autoFolder]);
+      }
+    } else {
+      setFolders((prev) =>
+        prev.map((f) => (f.id === targetFolderId ? { ...f, isExpanded: true } : f))
+      );
+    }
+
+    const game = createBlankGame({ ...data, folderId: targetFolderId });
     setGames((prev) => [game, ...prev]);
-    setFolders((prev) =>
-      prev.map((f) => (f.id === data.folderId ? { ...f, isExpanded: true } : f))
-    );
     setActiveGameId(game.id);
     setCurrentNodeId(game.rootId);
     showNotice(`Created ${data.size}×${data.size} board "${game.name}"`);
@@ -1362,12 +1453,11 @@ export default function App() {
   };
 
   const handleDeleteGame = (gameId: string) => {
-    if (games.length <= 1) return;
     const remaining = games.filter((g) => g.id !== gameId);
     setGames(remaining);
     if (activeGameId === gameId) {
-      setActiveGameId(remaining[0].id);
-      setCurrentNodeId(remaining[0].rootId);
+      setActiveGameId(remaining[0]?.id ?? '');
+      setCurrentNodeId(remaining[0]?.rootId ?? scratchGame.rootId);
     }
   };
 
@@ -1404,12 +1494,23 @@ export default function App() {
         }
 
         const cleanName = filename.replace(/\.sgf$/i, '').trim() || 'Imported SGF';
-        const targetFolderId = activeGame.folderId || folders[0].id;
+        let targetFolderId = activeGame.folderId || folders[0]?.id || '';
+        if (!targetFolderId || !folders.some((f) => f.id === targetFolderId)) {
+          targetFolderId = createId('folder');
+          const autoFolder: FolderRecord = {
+            id: targetFolderId,
+            name: getNextNumberedName('Folder', folders.map((f) => f.name)),
+            createdAt: Date.now(),
+            isExpanded: true,
+          };
+          setFolders((prev) => [...prev, autoFolder]);
+        } else {
+          setFolders((prev) =>
+            prev.map((f) => (f.id === targetFolderId ? { ...f, isExpanded: true } : f))
+          );
+        }
         const imported = parseSgf(text, targetFolderId, cleanName);
         setGames((prev) => [imported, ...prev]);
-        setFolders((prev) =>
-          prev.map((f) => (f.id === targetFolderId ? { ...f, isExpanded: true } : f))
-        );
         setActiveGameId(imported.id);
         setCurrentNodeId(imported.rootId);
         showNotice(`Opened "${imported.name}" (${imported.size}×${imported.size})`);
@@ -1450,7 +1551,10 @@ export default function App() {
 
   const handleExportFolder = (folderId: string) => {
     const targetFolder = folders.find((f) => f.id === folderId) ?? folders[0];
-    if (!targetFolder) return;
+    if (!targetFolder) {
+      showNotice('Create or open a folder first');
+      return;
+    }
     const folderGames = games.filter((g) => g.folderId === targetFolder.id);
     const content = serializeFolderArchive(targetFolder, folderGames);
     const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
@@ -1561,6 +1665,11 @@ export default function App() {
         onTriggerImportSgf={() => fileInputRef.current?.click()}
         onExportSgf={handleExportSgf}
         onExportFolder={() => handleExportFolder(activeGame.folderId)}
+        canExportFolder={folders.length > 0}
+        showCoords={showCoords}
+        onToggleCoords={() => setShowCoords((v) => !v)}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((v) => !v)}
       />
 
       {/* Main 3-Zone Studio Workspace */}
@@ -1666,35 +1775,57 @@ export default function App() {
               </div>
             </div>
 
-            {/* Quick Board Actions */}
-            <div className="flex items-center gap-1 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setShowCoords((v) => !v)}
-                className={`px-2 py-1 rounded-lg text-xs font-medium border flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
-                  showCoords
-                    ? 'bg-[#1C1B18] text-white border-[#1C1B18]'
-                    : 'bg-white text-[#4A473F] border-[#E4E2DC] hover:bg-[#F4F3EF]'
-                }`}
-                title="Toggle board coordinates"
-              >
-                <Grid3X3 className="w-3.5 h-3.5" />
-                <span>Coords</span>
-              </button>
+            {/* Editable Active Game Name + Quick Board Actions */}
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              {editingTitle ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitGameTitle();
+                      if (e.key === 'Escape') setEditingTitle(false);
+                    }}
+                    onBlur={commitGameTitle}
+                    autoFocus
+                    aria-label="Edit board name"
+                    className="w-36 sm:w-44 px-2 py-0.5 text-xs font-semibold bg-[#F9F8F5] border border-[#1E40AF] rounded-md focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={commitGameTitle}
+                    className="p-1 rounded-md bg-[#1E40AF] text-white cursor-pointer"
+                    aria-label="Save board name"
+                  >
+                    <Check className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 min-w-0">
+                  <span
+                    title={activeGame.name}
+                    className="pl-1.5 py-0.5 text-xs font-semibold text-[#1C1B18] truncate max-w-[160px] sm:max-w-[220px]"
+                  >
+                    {activeGame.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTitleDraft(activeGame.name);
+                      setEditingTitle(true);
+                    }}
+                    className="p-1 rounded text-[#767268] hover:text-[#1C1B18] hover:bg-[#F0EEE8] shrink-0 cursor-pointer"
+                    title="Edit Board Name"
+                    aria-label="Edit Board Name"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => setSoundEnabled((v) => !v)}
-                className="px-2 py-1 rounded-lg text-xs font-medium border border-[#E4E2DC] bg-white text-[#4A473F] hover:bg-[#F4F3EF] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                title={soundEnabled ? 'Mute stone sound' : 'Enable stone sound'}
-              >
-                {soundEnabled ? (
-                  <Volume2 className="w-3.5 h-3.5" />
-                ) : (
-                  <VolumeX className="w-3.5 h-3.5 text-[#8A857B]" />
-                )}
-                <span className="hidden sm:inline">{soundEnabled ? 'Sound' : 'Muted'}</span>
-              </button>
+              <span className="w-px h-4 bg-[#E4E2DC] hidden sm:inline-block" aria-hidden="true" />
 
               <button
                 type="button"
@@ -1858,7 +1989,7 @@ export default function App() {
         isOpen={newGameModalFolderId !== null}
         folders={folders}
         existingGameNames={games.map((g) => g.name)}
-        defaultFolderId={newGameModalFolderId ?? folders[0]?.id ?? 'folder_opening'}
+        defaultFolderId={newGameModalFolderId ?? folders[0]?.id ?? ''}
         onClose={() => setNewGameModalFolderId(null)}
         onCreate={handleCreateNewGame}
       />
